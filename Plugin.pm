@@ -58,6 +58,12 @@ sub postinitPlugin {
 		sync($client);
 	}, 'deviceType');
 
+	# A fixed volume takes the slider away in the apps.
+	preferences('server')->setChange(sub {
+		my $client = $_[2];
+		$_->reportDeviceInfo for values %{ $renderers{ $client->id } || {} };
+	}, 'digitalVolumeControl');
+
 	# Accounts come and go, or sign in again: connect the new ones, drop the
 	# removed ones, and give those Qobuz refused another try. The others
 	# keep their connection.

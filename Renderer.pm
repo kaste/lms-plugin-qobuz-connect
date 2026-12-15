@@ -92,6 +92,13 @@ sub status { $_[0]->{status} }
 
 sub userId { $_[0]->{userId} }
 
+# Tells the apps what changed about the device, e.g. its volume control. The
+# player stays in the session, and an app playing on it plays on.
+sub reportDeviceInfo {
+	my ($self) = @_;
+	$self->_report(MSG_RNDR_DEVICE_INFO_UPDATED, { device_info => $self->_deviceInfo });
+}
+
 sub _name {
 	my ($self) = @_;
 	return $self->{client} ? $self->{client}->name : '?';
@@ -1390,7 +1397,9 @@ sub _deviceInfo {
 		capabilities  => {
 			min_audio_quality     => QUALITY_MP3,
 			max_audio_quality     => QUALITY_HIRES_LEVEL3,
-			volume_remote_control => VOLUME_REMOTE_CONTROL_ALLOWED,
+			# with a fixed volume, the apps show no slider that does nothing
+			volume_remote_control => $serverPrefs->client($client)->get('digitalVolumeControl') // 1
+				? VOLUME_REMOTE_CONTROL_ALLOWED : VOLUME_REMOTE_CONTROL_NOT_ALLOWED,
 		},
 		software_version => $self->{version},
 	};
