@@ -71,7 +71,9 @@ sub get    {
 }
 
 package Slim::Utils::Timers;
-sub setTimer   { }
+# [when, code] of every timer set
+our @set;
+sub setTimer   { push @set, [ $_[1], $_[2] ] }
 sub killTimers { }
 
 package Plugins::QobuzConnect::Plugin;
@@ -828,6 +830,36 @@ subtest 'the apps learn of a fixed volume while they play on the player' => sub 
 	is($update->{device_info}->{capabilities}->{volume_remote_control}, 1, 'the volume can no longer be changed');
 	is($t->{renderer}->status, 'active', 'the app still plays on it');
 	is_deeply($t->{player}->{commands}, [], 'nothing changes in LMS');
+};
+
+# ---- the connection ----
+
+# The cloud takes the player into the session, then drops it: after
+# `lasted` seconds, each time. The seconds it then waits before each new try.
+sub retriesAfterDrops {
+	my ($lasted, $drops) = @_;
+
+	my $t = joined();
+	my $renderer = $t->{renderer};
+	$renderer->{attempt} = 0;
+	@Slim::Utils::Timers::set = ();
+
+	for (1 .. $drops) {
+		$renderer->{openedAt} = time() - $lasted;
+		app($t, MSG_ADD_RENDERER(), { renderer_id => 14, device_info => { device_uuid => $renderer->_deviceUuid } });
+		$renderer->_closed('the server disconnected us');
+	}
+
+	return map { sprintf '%.1f', $_->[0] - $now }
+		grep { $_->[1] == \&Plugins::QobuzConnect::Renderer::_connect } @Slim::Utils::Timers::set;
+}
+
+subtest 'dropped right after it joined, the player waits longer each time' => sub {
+	is_deeply([ retriesAfterDrops(1, 5) ], [ '0.1', '0.2', '0.5', '1.0', '2.0' ]);
+};
+
+subtest 'dropped after it was in the session for a while, the player is back at once' => sub {
+	is_deeply([ retriesAfterDrops(60, 3) ], [ '0.1', '0.1', '0.1' ]);
 };
 
 done_testing;

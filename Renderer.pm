@@ -277,7 +277,9 @@ sub _handle {
 		if (($info->{device_uuid} || '') eq $self->_deviceUuid) {
 			$self->{rendererId} = $body->{renderer_id};
 			$self->{status} = 'ready';
-			$self->{attempt} = 0;
+			# No fresh start for the backoff yet: only a connection that
+			# lasted gets one, see _closed. Dropped again right away, it
+			# would otherwise come back ten times a second.
 			main::INFOLOG && $log->is_info && $log->info($self->_name . ": registered as renderer $body->{renderer_id}");
 		}
 	}
