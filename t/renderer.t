@@ -771,6 +771,22 @@ subtest 'picked while LMS plays something else: the app shows its queue paused w
 	is(reported($t)->{duration}, 200_000, 'with its duration, or the apps show 0:00');
 };
 
+# The cloud repeats the next track at each report without it: dozens of
+# messages a second, for as long as the player was picked.
+subtest 'picked while LMS plays something else, the cloud names the next track: the player reports it' => sub {
+	my $t = joined();
+	$t->{player}->playInLms(@LOCAL);
+	playsElsewhere($t, PLAYING_PAUSED(), 1, 20_000);
+
+	app($t, MSG_SET_ACTIVE(), { active => 1 });
+	app($t, MSG_SET_STATE(), { next_track => $ALBUM[2], queue_version => $VERSION });
+
+	is(reported($t)->{next_queue_item_id}, 2, 'the next track');
+	is(reported($t)->{current_queue_item_id}, 1, 'still at the track the device was at');
+	is(reported($t)->{playing_state}, PLAYING_PAUSED(), 'paused');
+	is($t->{player}->{mode}, 'play', 'LMS plays on');
+};
+
 subtest 'picked while LMS plays something else: it plays on' => sub {
 	my $t = joined();
 	my $player = $t->{player};

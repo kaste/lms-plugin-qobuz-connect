@@ -809,7 +809,11 @@ sub _retake {
 	my $playing = $state->{playing_state} || 0;
 	my $picked  = $current && !($self->{current} && _same($self->{current}, $current));
 
-	return $done->() unless $playing == PLAYING_PLAYING || $picked;
+	if ($playing != PLAYING_PLAYING && !$picked) {
+		# The cloud corrects the next track until we report the one it has.
+		$self->{next} = $state->{next_track} if $state->{next_track};
+		return $done->();
+	}
 
 	my $track = $current || $self->{current};
 	return $done->() unless $track;
