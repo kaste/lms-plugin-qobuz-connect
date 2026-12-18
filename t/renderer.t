@@ -909,6 +909,23 @@ subtest 'the cloud adds the player in time: it stays' => sub {
 	is($renderer->lastError, undef, 'no error to show any more');
 };
 
+subtest 'connected again after a lost connection, the player joins as the first time' => sub {
+	my $t = joining();
+	my $renderer = $t->{renderer};
+
+	app($t, MSG_SESSION_STATE(), { session_uuid => 'u' x 16, queue_version => $VERSION });
+	app($t, MSG_ADD_RENDERER(), { renderer_id => 14, device_info => { device_uuid => $renderer->_deviceUuid } });
+	$renderer->_closed('the server went silent');
+
+	@{ $t->{sent} } = ();
+	$renderer->{ws} = bless {}, 'FakeSocket';
+	$renderer->_opened('jwt');
+
+	my ($join) = map { $_->{ctrl_srvr_join_session} } sentOfType($t, MSG_JOIN_SESSION());
+	ok($join, 'it asks to join');
+	ok(!exists $join->{session_uuid}, 'without the session it was in: Qobuz refuses to join that one');
+};
+
 package FakeSocket;
 sub send   { }
 sub isOpen { 1 }

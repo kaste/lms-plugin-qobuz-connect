@@ -191,9 +191,11 @@ sub _opened {
 		M->subscribe(++$self->{frameId}),
 	));
 
+	# Without a session: the cloud puts us into the account's. Naming the
+	# one we were in before gets "join a known session is not implemented
+	# yet" (error 10002), and we would never be added again.
 	$self->_send(M->message(MSG_JOIN_SESSION, {
-		session_uuid => $self->{sessionUuid},
-		device_info  => $self->_deviceInfo,
+		device_info => $self->_deviceInfo,
 	}));
 
 	# The socket stays open on keepalives alone: without this, a join the
@@ -316,7 +318,6 @@ sub _handle {
 		}
 	}
 	elsif ($type == MSG_SESSION_STATE) {
-		$self->{sessionUuid} = $body->{session_uuid};
 		$self->{queueVersion} = $body->{queue_version};
 		$self->{activeRenderer} = $body->{active_renderer_id};
 		$self->_askQueueState;
