@@ -71,7 +71,9 @@ sub get    {
 }
 
 package Slim::Utils::Timers;
-sub setTimer   { }
+# [when, code] of every timer set
+our @set;
+sub setTimer   { push @set, [ $_[1], $_[2] ] }
 sub killTimers { }
 
 package Plugins::QobuzConnect::Plugin;
@@ -829,5 +831,106 @@ subtest 'the apps learn of a fixed volume while they play on the player' => sub 
 	is($t->{renderer}->status, 'active', 'the app still plays on it');
 	is_deeply($t->{player}->{commands}, [], 'nothing changes in LMS');
 };
+
+# ---- the connection ----
+
+# The cloud takes the player into the session, then drops it: after
+# `lasted` seconds, each time. The seconds it then waits before each new try.
+sub retriesAfterDrops {
+	my ($lasted, $drops) = @_;
+
+	my $t = joined();
+	my $renderer = $t->{renderer};
+	$renderer->{attempt} = 0;
+	@Slim::Utils::Timers::set = ();
+
+	for (1 .. $drops) {
+		$renderer->{openedAt} = time() - $lasted;
+		app($t, MSG_ADD_RENDERER(), { renderer_id => 14, device_info => { device_uuid => $renderer->_deviceUuid } });
+		$renderer->_closed('the server disconnected us');
+	}
+
+	return map { sprintf '%.1f', $_->[0] - $now }
+		grep { $_->[1] == \&Plugins::QobuzConnect::Renderer::_connect } @Slim::Utils::Timers::set;
+}
+
+subtest 'dropped right after it joined, the player waits longer each time' => sub {
+	is_deeply([ retriesAfterDrops(1, 5) ], [ '0.1', '0.2', '0.5', '1.0', '2.0' ]);
+};
+
+subtest 'dropped after it was in the session for a while, the player is back at once' => sub {
+	is_deeply([ retriesAfterDrops(60, 3) ], [ '0.1', '0.1', '0.1' ]);
+};
+
+# A player whose socket to the cloud just opened: it asked to join the
+# session, and waits to be added.
+sub joining {
+	my $t = joined();
+	my $renderer = $t->{renderer};
+	$renderer->{rendererId} = undef;
+	$renderer->{status} = 'connecting';
+	$renderer->{ws} = $t->{ws} = bless {}, 'FakeSocket';
+	@Slim::Utils::Timers::set = ();
+	$renderer->_opened('jwt');
+	return $t;
+}
+
+sub timersFor {
+	my ($code) = @_;
+	return grep { $_->[1] == $code } @Slim::Utils::Timers::set;
+}
+
+subtest 'the cloud never adds the player: it tries again, and says why' => sub {
+	my $t = joining();
+	my $renderer = $t->{renderer};
+
+	my ($timeout) = timersFor(\&Plugins::QobuzConnect::Renderer::_joinTimeout);
+	is($timeout && $timeout->[0] - $now, 15, 'it waits 15 seconds');
+
+	app($t, MSG_ERROR(), { code => 'E42', message => 'no more devices' });
+	$renderer->_joinTimeout;
+
+	ok($t->{ws}->{closed}, 'the socket is closed');
+	is($renderer->status, 'connecting', 'it is still connecting');
+	is(scalar timersFor(\&Plugins::QobuzConnect::Renderer::_connect), 1, 'it tries again');
+	like($renderer->lastError, qr/did not add the player.*15 seconds.*E42: no more devices/, 'the settings can say why');
+};
+
+subtest 'the cloud adds the player in time: it stays' => sub {
+	my $t = joining();
+	my $renderer = $t->{renderer};
+	$renderer->{lastError} = 'connect failed: timeout';
+
+	app($t, MSG_ADD_RENDERER(), { renderer_id => 14, device_info => { device_uuid => $renderer->_deviceUuid } });
+	$renderer->_joinTimeout;
+
+	ok(!$t->{ws}->{closed}, 'the socket stays open');
+	is($renderer->status, 'ready', 'it is in the apps');
+	is($renderer->lastError, undef, 'no error to show any more');
+};
+
+subtest 'connected again after a lost connection, the player joins as the first time' => sub {
+	my $t = joining();
+	my $renderer = $t->{renderer};
+
+	app($t, MSG_SESSION_STATE(), { session_uuid => 'u' x 16, queue_version => $VERSION });
+	app($t, MSG_ADD_RENDERER(), { renderer_id => 14, device_info => { device_uuid => $renderer->_deviceUuid } });
+	$renderer->_closed('the server went silent');
+
+	@{ $t->{sent} } = ();
+	$renderer->{ws} = bless {}, 'FakeSocket';
+	$renderer->_opened('jwt');
+
+	my ($join) = map { $_->{ctrl_srvr_join_session} } sentOfType($t, MSG_JOIN_SESSION());
+	ok($join, 'it asks to join');
+	ok(!exists $join->{session_uuid}, 'without the session it was in: Qobuz refuses to join that one');
+};
+
+package FakeSocket;
+sub send   { }
+sub isOpen { 1 }
+sub close  { $_[0]->{closed} = 1 }
+
+package main;
 
 done_testing;

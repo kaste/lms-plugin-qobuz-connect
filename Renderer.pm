@@ -41,6 +41,8 @@ use constant API_URL => 'https://www.qobuz.com/api.json/0.2/';
 use constant BACKOFF => (0.1, 0.2, 0.5, 1, 2, 5, 10, 20);
 use constant STABLE  => 40;
 use constant REJECTED_RETRY => 300;
+# seconds the cloud has to add the player to the session once the socket is open
+use constant JOIN_TIMEOUT => 15;
 
 # Controllers extrapolate the position, so a steady state needs few reports.
 use constant REPORT_EVERY => 5;
@@ -80,6 +82,7 @@ sub stop {
 
 	$self->{stopped} = 1;
 	Slim::Utils::Timers::killTimers($self, \&_connect);
+	Slim::Utils::Timers::killTimers($self, \&_joinTimeout);
 	Slim::Utils::Timers::killTimers($self, \&_poll);
 	$self->{ws}->close if $self->{ws};
 	delete $self->{ws};
@@ -91,6 +94,9 @@ sub stop {
 sub status { $_[0]->{status} }
 
 sub userId { $_[0]->{userId} }
+
+# Why the last try to join failed, while it still tries; undef once it is in.
+sub lastError { $_[0]->{lastError} }
 
 # Tells the apps what changed about the device, e.g. its volume control. The
 # player stays in the session, and an app playing on it plays on.
@@ -133,6 +139,7 @@ sub _connect {
 
 			if (!$qws || !$qws->{jwt} || !$qws->{endpoint}) {
 				$log->warn($weak->_name . ': unexpected Qobuz Connect token response');
+				$weak->{lastError} = 'unexpected Qobuz Connect token response';
 				return $weak->_retry;
 			}
 
@@ -143,6 +150,7 @@ sub _connect {
 			return unless $weak && !$weak->{stopped};
 
 			$log->warn($weak->_name . ": no Qobuz Connect token: $error");
+			$weak->{lastError} = "no Qobuz Connect token: $error";
 
 			if ($error =~ /^40[13]\b/) {
 				$weak->{status} = 'rejected';
@@ -183,19 +191,42 @@ sub _opened {
 		M->subscribe(++$self->{frameId}),
 	));
 
+	# Without a session: the cloud puts us into the account's. Naming the
+	# one we were in before gets "join a known session is not implemented
+	# yet" (error 10002), and we would never be added again.
 	$self->_send(M->message(MSG_JOIN_SESSION, {
-		session_uuid => $self->{sessionUuid},
-		device_info  => $self->_deviceInfo,
+		device_info => $self->_deviceInfo,
 	}));
+
+	# The socket stays open on keepalives alone: without this, a join the
+	# cloud never answers would leave the player connecting for good.
+	Slim::Utils::Timers::setTimer($self, Time::HiRes::time() + JOIN_TIMEOUT, \&_joinTimeout);
+}
+
+# The cloud didn't add the player to the session: try again, as after a
+# lost connection.
+sub _joinTimeout {
+	my ($self) = @_;
+
+	return if $self->{stopped} || defined $self->{rendererId} || !$self->{ws};
+
+	my $reason = 'Qobuz did not add the player to the session within ' . JOIN_TIMEOUT . ' seconds';
+	$reason .= " (Qobuz said: $self->{joinError})" if $self->{joinError};
+
+	$self->{ws}->close;
+	$self->_closed($reason);
 }
 
 sub _closed {
 	my ($self, $reason, $delay) = @_;
 
 	delete $self->{ws};
+	Slim::Utils::Timers::killTimers($self, \&_joinTimeout);
 	return if $self->{stopped};
 
 	$log->warn($self->_name . ": Qobuz Connect connection lost: $reason");
+	$self->{lastError} = $reason;
+	$self->{joinError} = undef;
 
 	$self->_deactivate;
 	$self->{rendererId} = undef;
@@ -277,12 +308,16 @@ sub _handle {
 		if (($info->{device_uuid} || '') eq $self->_deviceUuid) {
 			$self->{rendererId} = $body->{renderer_id};
 			$self->{status} = 'ready';
-			$self->{attempt} = 0;
+			$self->{lastError} = undef;
+			$self->{joinError} = undef;
+			Slim::Utils::Timers::killTimers($self, \&_joinTimeout);
+			# No fresh start for the backoff yet: only a connection that
+			# lasted gets one, see _closed. Dropped again right away, it
+			# would otherwise come back ten times a second.
 			main::INFOLOG && $log->is_info && $log->info($self->_name . ": registered as renderer $body->{renderer_id}");
 		}
 	}
 	elsif ($type == MSG_SESSION_STATE) {
-		$self->{sessionUuid} = $body->{session_uuid};
 		$self->{queueVersion} = $body->{queue_version};
 		$self->{activeRenderer} = $body->{active_renderer_id};
 		$self->_askQueueState;
@@ -297,6 +332,8 @@ sub _handle {
 	}
 	elsif ($type == MSG_ERROR) {
 		$log->warn($self->_name . ": Qobuz Connect error $body->{code}: $body->{message}");
+		# likely why the cloud doesn't add us, see _joinTimeout
+		$self->{joinError} = "$body->{code}: $body->{message}" unless defined $self->{rendererId};
 	}
 	elsif ($type == MSG_QUEUE_STATE) {
 		$self->{queueVersion} = $body->{queue_version} if $body->{queue_version};
