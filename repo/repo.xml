@@ -4,13 +4,13 @@
     <title lang="EN">Qobuz Connect plugin repository (github.com/kaste/lms-plugin-qobuz-connect)</title>
   </details>
   <plugins>
-    <plugin version="0.3.2" name="QobuzConnect" maxTarget="*" minTarget="8.0">
+    <plugin version="0.3.3" name="QobuzConnect" maxTarget="*" minTarget="8.0">
       <link>https://github.com/kaste/lms-plugin-qobuz-connect</link>
       <title lang="EN">Qobuz Connect</title>
       <category>musicservices</category>
       <desc lang="EN">Play from the Qobuz apps on your LMS players: they show up there as Qobuz Connect devices, for every account in the Qobuz plugin. Needs the Qobuz plugin.</desc>
-      <url>https://github.com/kaste/lms-plugin-qobuz-connect/releases/download/0.3.2/QobuzConnect.zip</url>
-      <sha>caa2ad1de6d1435db9419263560ece4c3f2345da</sha>
+      <url>https://github.com/kaste/lms-plugin-qobuz-connect/releases/download/0.3.3/QobuzConnect.zip</url>
+      <sha>08c729fde46be1d81c38abe1455859fd975f81db</sha>
       <creator>herr kaste</creator>
     </plugin>
   </plugins>
