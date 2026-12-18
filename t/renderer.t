@@ -1053,6 +1053,63 @@ package main;
 	}
 }
 
+# The cloud then has no active device: what LMS holds is the only place there is.
+for my $mode ('play', 'pause') {
+	for my $says ('nothing', 'the track', 'the track and position') {
+		subtest "connection lost in LMS mode $mode, picked again, the cloud says $says: it goes on as it was" => sub {
+			my $t = setup();
+			my ($player, $renderer) = @$t{qw(player renderer)};
+			$player->{mode} = $mode;
+			later($t);
+
+			$renderer->_closed('the server went silent');
+			app($t, MSG_ADD_RENDERER(), { renderer_id => 14, device_info => { device_uuid => $renderer->_deviceUuid } });
+			app($t, MSG_SESSION_STATE(), { active_renderer_id => -1, playing_state => PLAYING_PAUSED(), queue_version => $VERSION });
+			app($t, MSG_QUEUE_STATE(), { queue_version => $VERSION, tracks => \@ALBUM });
+			$now += 10;
+
+			my $cloud = FakeCloud->new($t, $says);
+			$cloud->{position} = 45_000;
+			$cloud->pick;
+
+			is_deeply($player->{playlist}, \@ALBUM_URLS, 'the queue');
+			is($player->url, $ALBUM_URLS[1], 'at its track');
+			is($player->{time}, 45, 'where it was');
+			is($player->{mode}, $mode, $mode);
+			my $state = reported($t);
+			is($state->{playing_state}, $mode eq 'play' ? PLAYING_PLAYING() : PLAYING_PAUSED(), 'the app shows it');
+			is($state->{current_queue_item_id}, 1, 'at its track');
+			is($state->{current_position}->{value}, 45_000, 'where it was');
+			ok($cloud->{quiet}, 'the player and the cloud come to rest');
+
+			$now += 5;
+			$cloud->say(MSG_SET_STATE(), { playing_state => PLAYING_PAUSED() });
+			is($player->{mode}, 'pause', 'pause pauses');
+			$cloud->say(MSG_SET_STATE(), { playing_state => PLAYING_PLAYING() });
+			is($player->{mode}, 'play', 'play plays');
+			is($player->url, $ALBUM_URLS[1], 'from there');
+			is($player->{time}, 45, 'at the position');
+		};
+	}
+}
+
+subtest 'picked with no device active, LMS paused in something else: the queue comes, not playing' => sub {
+	for my $held (\@OTHER, \@LOCAL) {
+		my $t = joined();
+		my $player = $t->{player};
+		$player->playInLms(@$held);
+		$player->{mode} = 'pause';
+		app($t, MSG_ACTIVE_RENDERER_CHANGED(), { value => -1 });
+
+		my $cloud = FakeCloud->new($t, 'the track');
+		$cloud->pick;
+
+		is_deeply($player->{playlist}, \@ALBUM_URLS, 'LMS holds the queue');
+		is($player->url, $ALBUM_URLS[1], 'at the track the cloud says');
+		isnt($player->{mode}, 'play', 'not playing');
+	}
+};
+
 subtest 'picked with other Qobuz tracks, switched away, and picked again with others: it plays on each time' => sub {
 	my $t = joined();
 	my $player = $t->{player};
@@ -1083,7 +1140,7 @@ package FakeCloud;
 
 sub new {
 	my ($class, $t, $says) = @_;
-	return bless { t => $t, says => $says, queue => [@ALBUM], at => 1, quiet => 1 }, $class;
+	return bless { t => $t, says => $says, queue => [@ALBUM], at => 1, position => 20_000, quiet => 1 }, $class;
 }
 
 sub pick {
@@ -1094,7 +1151,7 @@ sub pick {
 	main::app($self->{t}, main::MSG_SET_ACTIVE(), { active => 1 });
 	main::app($self->{t}, main::MSG_ACTIVE_RENDERER_CHANGED(), { value => 14 });
 	my $says = $self->{says};
-	$self->_place($says =~ /position/ ? (current_position => 20_000) : ()) if $says ne 'nothing';
+	$self->_place($says =~ /position/ ? (current_position => $self->{position}) : ()) if $says ne 'nothing';
 	$self->_place if $says =~ /twice/;
 	$self->_answer;
 }

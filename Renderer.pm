@@ -531,8 +531,20 @@ sub _activate {
 	# the track, paused, without a position. See _handover.
 	$self->{takingOver} = $appPlays && { %$handover, pickedAt => Time::HiRes::time() };
 
-	$self->_mirror(sub {
-		return $self->_takeOver($handover, $finish) if $handover && !$self->{current};
+	my $bring = sub {
+		$self->_mirror(sub {
+			return $self->_takeOver($handover, $finish) if $handover && !$self->{current};
+			$finish->();
+		});
+	};
+	return $bring->() if $handover;
+
+	# No device has it, e.g. after we lost the connection: if LMS still
+	# holds the queue, where it is in there is the only place we know.
+	$self->_holdsQueue(sub {
+		my ($holds) = @_;
+		return $bring->() unless $holds;
+		$self->_follow($self->_status);
 		$finish->();
 	});
 }
@@ -572,18 +584,30 @@ sub _keepPlaying {
 		return $done->();
 	}
 
+	$self->_holdsQueue(sub {
+		my ($holds) = @_;
+		$self->_pushPlaylist(\@ids) unless $holds;
+		$done->();
+	});
+}
+
+# Calls back with whether LMS already holds the queue, and if so, takes its
+# playlist for what we put there.
+sub _holdsQueue {
+	my ($self, $cb) = @_;
+
 	# which tracks of the queue LMS can play, as _mirror puts them in LMS
 	$self->_resolve([ map { $_->{track_id} } @{ $self->{order} } ], sub {
+		my $client = $self->{client} or return $cb->(0);
+		my @ids  = _playlistTrackIds($client);
 		my @held = grep { $self->{urls}->{ $_->{track_id} } } @{ $self->{order} };
 
-		if (@held && join(',', map { $_->{track_id} } @held) eq join(',', @ids)) {
-			$self->{urls}->{ $ids[$_] } = Slim::Player::Playlist::url($client, $_) for 0 .. $#ids;
-			$self->{mirrored} = \@held;
-			return $done->();
-		}
+		return $cb->(0) unless @held && @held == @ids;
+		return $cb->(0) if grep { !$ids[$_] || $ids[$_] != $held[$_]->{track_id} } 0 .. $#ids;
 
-		$self->_pushPlaylist(\@ids);
-		$done->();
+		$self->{urls}->{ $ids[$_] } = Slim::Player::Playlist::url($client, $_) for 0 .. $#ids;
+		$self->{mirrored} = \@held;
+		$cb->(1);
 	});
 }
 
