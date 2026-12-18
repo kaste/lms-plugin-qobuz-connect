@@ -452,7 +452,9 @@ sub _command {
 	if ($type == MSG_SET_STATE) {
 		# The state that comes with the pick names where the queue was;
 		# a pause or seek right after is the user's, see _keepPlaying.
-		my $kept = delete $self->{keeping};
+		# When what LMS plays becomes the queue, the start of that one
+		# follows, paused as the old one was: it's not the user's either.
+		my $kept = $self->{pushed} ? $self->{keeping} : delete $self->{keeping};
 		if ($kept && $body->{current_track} && Time::HiRes::time() - $kept < LOAD_GRACE) {
 			# where the queue is, while LMS plays something else
 			$self->_queuePlace($body->{current_track}, $body->{current_position})

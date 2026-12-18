@@ -679,6 +679,35 @@ for my $other ([ 'paused', PLAYING_PAUSED() ], [ 'playing too', PLAYING_PLAYING(
 	};
 }
 
+# What the cloud sends, in this order: the old queue's place, maybe twice,
+# the new queue, its start, paused as the old one was, and no track at all.
+subtest 'picked while LMS plays other Qobuz tracks: it plays on, as the new queue' => sub {
+	for my $places (1, 2) {
+		my $t = joined();
+		my $player = $t->{player};
+		$player->playInLms(@OTHER);
+		$player->{time} = 15;
+
+		app($t, MSG_SET_ACTIVE(), { active => 1 });
+		app($t, MSG_SET_STATE(), { playing_state => PLAYING_PAUSED(), current_position => 0, current_track => $ALBUM[0],
+		                            next_track => $ALBUM[1], queue_version => $VERSION }) for 1 .. $places;
+
+		my ($load) = map { $_->{ctrl_srvr_queue_load_tracks} } sentOfType($t, MSG_QUEUE_LOAD_TRACKS());
+		my @queue = map { { queue_item_id => $_, track_id => 2001 + $_ } } 0 .. 2;
+		app($t, MSG_QUEUE_TRACKS_LOADED(), { queue_version => $VERSION, tracks => \@queue, action_uuid => $load->{action_uuid} });
+		app($t, MSG_SET_STATE(), { playing_state => PLAYING_PAUSED(), current_track => $queue[0], next_track => $queue[1], queue_version => $VERSION });
+		app($t, MSG_SET_STATE(), { next_track => $queue[1], queue_version => $VERSION });
+		app($t, MSG_QUEUE_STATE(), { queue_version => $VERSION, tracks => \@queue });
+
+		is_deeply($player->{commands}, [], "LMS is left as it is ($places)");
+		is($player->{mode}, 'play', 'it plays on');
+		is(reported($t)->{playing_state}, PLAYING_PLAYING(), 'the app shows it playing');
+
+		app($t, MSG_SET_STATE(), { playing_state => PLAYING_PAUSED() });
+		is($player->{mode}, 'pause', 'a pause in the app right after still counts');
+	}
+};
+
 subtest 'picked while both play, the settings say the app wins: its music moves over' => sub {
 	local $FakePrefs::whenBothPlay = 'app';
 	my $t = joined();
