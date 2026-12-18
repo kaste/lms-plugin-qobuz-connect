@@ -50,6 +50,7 @@ sub handler {
 		accounts => [ map { {
 			name      => $_->[0],
 			statusKey => 'PLUGIN_QOBUZ_CONNECT_STATUS_' . uc($_->[1]),
+			lastError => $_->[2],
 		} } @{ Plugins::QobuzConnect::Plugin::status($_) } ],
 	} } @players ];
 	$params->{deviceTypes} = [ Plugins::QobuzConnect::Messages->deviceTypes ];

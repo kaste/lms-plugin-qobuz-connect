@@ -38,7 +38,9 @@
 				</td>
 				<td>
 				[% FOREACH account = player.accounts %]
-					[% account.name | html %]: [% account.statusKey | string %][% IF !loop.last %]<br />[% END %]
+					[% account.name | html %]: [% account.statusKey | string %]
+					[% IF account.lastError %]<br /><small>[% "PLUGIN_QOBUZ_CONNECT_LAST_ERROR" | string(account.lastError) | html %]</small>[% END %]
+					[% IF !loop.last %]<br />[% END %]
 				[% END %]
 				[% IF !player.accounts.size %][% "PLUGIN_QOBUZ_CONNECT_STATUS_OFF" | string %][% END %]
 				</td>

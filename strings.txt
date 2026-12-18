@@ -65,6 +65,10 @@ PLUGIN_QOBUZ_CONNECT_STATUS_REJECTED
 	DE	Qobuz hat das Konto abgelehnt; melde dich im Qobuz-Plugin neu an.
 	EN	Qobuz refused the account; sign in again in the Qobuz plugin.
 
+PLUGIN_QOBUZ_CONNECT_LAST_ERROR
+	DE	Letzter Versuch gescheitert: %s. Es wird weiter versucht.
+	EN	Last try failed: %s. It keeps trying.
+
 PLUGIN_QOBUZ_CONNECT_TYPE_SPEAKER
 	DE	Lautsprecher
 	EN	Speaker

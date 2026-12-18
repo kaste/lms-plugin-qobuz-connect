@@ -148,12 +148,13 @@ sub activated {
 	}
 }
 
-# [account name, status] per account: connecting, ready, active or rejected
+# [account name, status, last error] per account: status is connecting,
+# ready, active or rejected; the error says why the last try to join failed
 sub status {
 	my ($client) = @_;
 
 	my $byAccount = $renderers{ $client->id } || {};
-	return [ map { [ accountName($_), $byAccount->{$_}->status ] } sort keys %$byAccount ];
+	return [ map { [ accountName($_), $byAccount->{$_}->status, $byAccount->{$_}->lastError ] } sort keys %$byAccount ];
 }
 
 # The Qobuz plugin's app id and the account's token.
