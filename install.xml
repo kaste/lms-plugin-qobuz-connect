@@ -3,7 +3,7 @@
 	<id>3CCBB6A6-7D59-49FA-85F6-492A3FBEE9F7</id>
 	<name>PLUGIN_QOBUZ_CONNECT</name>
 	<module>Plugins::QobuzConnect::Plugin</module>
-	<version>0.3.4</version>
+	<version>0.3.5</version>
 	<description>PLUGIN_QOBUZ_CONNECT_DESC</description>
 	<creator>herr kaste</creator>
 	<homepageURL>https://github.com/kaste/lms-plugin-qobuz-connect</homepageURL>
