@@ -978,4 +978,182 @@ sub close  { $_[0]->{closed} = 1 }
 
 package main;
 
+# Being picked doesn't change what we hear: LMS plays on if it played, else
+# the app's music comes over, playing or paused as it was. Every mix of the
+# two, against a cloud that answers as the real one was seen to, see FakeCloud.
+{
+	my %lms = (
+		'plays the queue'                  => sub { $_[0]->playInLms(@ALBUM_URLS); $_[0]->{index} = 1 },
+		'plays another track of the queue' => sub { $_[0]->playInLms(@ALBUM_URLS); $_[0]->{index} = 2 },
+		'plays other Qobuz tracks'         => sub { $_[0]->playInLms(@OTHER); $_[0]->{index} = 1 },
+		'plays local files'                => sub { $_[0]->playInLms(@LOCAL) },
+		'is paused in the queue'           => sub { $_[0]->playInLms(@ALBUM_URLS); $_[0]->{mode} = 'pause' },
+		'is paused in other Qobuz tracks'  => sub { $_[0]->playInLms(@OTHER); $_[0]->{mode} = 'pause' },
+		'is paused in local files'         => sub { $_[0]->playInLms(@LOCAL); $_[0]->{mode} = 'pause' },
+		'is empty'                         => sub { },
+	);
+	my %app = ('plays' => PLAYING_PLAYING(), 'is paused' => PLAYING_PAUSED());
+
+	for my $lms (sort keys %lms) {
+		for my $app (sort keys %app) {
+			for my $wins ('lms', 'app') {
+				my $kept = $lms =~ /^plays/ && !($app eq 'plays' && $wins eq 'app');
+				my @says = ('nothing', 'the track');
+				# only seen with these
+				push @says, 'the track and position' if $app eq 'is paused';
+				push @says, 'the track twice' if $kept && $lms =~ /other Qobuz/;
+
+				for my $says (@says) {
+					subtest "picked while LMS $lms, the app $app, $wins wins a tie, the cloud says $says" => sub {
+						local $FakePrefs::whenBothPlay = $wins;
+						my $t = joined();
+						my $player = $t->{player};
+						$lms{$lms}->($player);
+						$player->{time} = 15;
+						playsElsewhere($t, $app{$app}, 1, 20_000);
+
+						my $cloud = FakeCloud->new($t, $says);
+						$cloud->pick;
+						ok($cloud->{quiet}, 'the player and the cloud come to rest');
+
+						my $state = reported($t);
+						if ($kept) {
+							is_deeply($player->{commands}, [], 'LMS is left as it is');
+							is($player->{mode}, 'play', 'playing');
+							is($state->{playing_state}, $lms =~ /local/ ? PLAYING_PAUSED() : PLAYING_PLAYING(), 'the app shows it');
+							is($state->{current_queue_item_id}, $lms =~ /local/ ? 1 : $player->{index}, 'at the right track');
+						}
+						else {
+							is_deeply($player->{playlist}, \@ALBUM_URLS, 'LMS holds the queue');
+							is($player->url, $ALBUM_URLS[1], 'at the track of the app');
+							$app eq 'plays' ? is($player->{mode}, 'play', 'playing') : isnt($player->{mode}, 'play', 'not playing');
+							is($state->{playing_state}, $app{$app}, 'the app shows it');
+							is($state->{current_position}->{value}, 20_000, 'where it was');
+						}
+
+						# from there on, the app controls it
+						$now += 5;
+						$cloud->say(MSG_SET_STATE(), { playing_state => PLAYING_PAUSED() });
+						my $local = $kept && $lms =~ /local/;
+						$local ? is($player->{mode}, 'play', 'a pause is for the queue, not for what LMS plays')
+							: isnt($player->{mode}, 'play', 'pause pauses');
+						$cloud->say(MSG_SET_STATE(), { playing_state => PLAYING_PLAYING() });
+						is($player->{mode}, 'play', 'play plays');
+						is($player->url, $ALBUM_URLS[1], 'the queue, where it was') if $local;
+
+						my $track = $cloud->{queue}->[2];
+						$cloud->say(MSG_SET_STATE(), { playing_state => PLAYING_PLAYING(), current_position => 0,
+						                               current_track => $track, queue_version => $VERSION });
+						is($player->url, "qobuz://$track->{track_id}.flac", 'a track picked in the app plays');
+						ok($cloud->{quiet}, 'at rest again');
+					};
+				}
+			}
+		}
+	}
+}
+
+subtest 'picked with other Qobuz tracks, switched away, and picked again with others: it plays on each time' => sub {
+	my $t = joined();
+	my $player = $t->{player};
+	my $cloud = FakeCloud->new($t, 'the track');
+
+	for my $n (1 .. 3) {
+		$player->playInLms(map { "qobuz://${n}00$_.flac" } 1 .. 3);
+		$player->{commands} = [];
+		$cloud->pick;
+
+		is_deeply($player->{commands}, [], "LMS is left as it is ($n)");
+		is(reported($t)->{playing_state}, PLAYING_PLAYING(), "the app shows it playing ($n)");
+		is_deeply([ map { $_->{track_id} } @{ $cloud->{queue} } ], [ map { "${n}00$_" } 1 .. 3 ], "its tracks ($n)");
+
+		later($t);
+		app($t, MSG_SET_ACTIVE(), {});
+		app($t, MSG_ACTIVE_RENDERER_CHANGED(), { value => 13 });
+		is($player->{mode}, 'pause', "switching away pauses it ($n)");
+	}
+};
+
 done_testing;
+
+# The Qobuz cloud, as far as a pick goes, as recorded with the real one: it
+# may name the place of its queue, paused, whatever the device before did; loads tracks for everyone and names their start, paused too; and
+# corrects a player that reports another next track than it has.
+package FakeCloud;
+
+sub new {
+	my ($class, $t, $says) = @_;
+	return bless { t => $t, says => $says, queue => [@ALBUM], at => 1, quiet => 1 }, $class;
+}
+
+sub pick {
+	my ($self) = @_;
+
+	@{ $self->{t}->{sent} } = ();
+	$self->{seen} = 0;
+	main::app($self->{t}, main::MSG_SET_ACTIVE(), { active => 1 });
+	main::app($self->{t}, main::MSG_ACTIVE_RENDERER_CHANGED(), { value => 14 });
+	my $says = $self->{says};
+	$self->_place($says =~ /position/ ? (current_position => 20_000) : ()) if $says ne 'nothing';
+	$self->_place if $says =~ /twice/;
+	$self->_answer;
+}
+
+sub say {
+	my ($self, $type, $body) = @_;
+	main::app($self->{t}, $type, $body);
+	$self->_answer;
+}
+
+sub _answer {
+	my ($self) = @_;
+
+	my $answers = 0;
+	my $sent = $self->{t}->{sent};
+	while ($self->{seen} < @$sent && $answers < 20) {
+		my $message = $sent->[ $self->{seen}++ ];
+		if (my $load = $message->{ctrl_srvr_queue_load_tracks}) {
+			$self->_load($load);
+			$answers++;
+		}
+		elsif (my $update = $message->{rndr_srvr_state_updated}) {
+			$answers += $self->_correctNext($update->{state});
+		}
+	}
+	$self->{quiet} = $answers < 20;
+}
+
+sub _load {
+	my ($self, $load) = @_;
+
+	my $i = 0;
+	$self->{queue} = [ map { _track($i++, $_) } @{ $load->{track_ids} } ];
+	$self->{at} = $load->{queue_position} || 0;
+
+	main::app($self->{t}, main::MSG_QUEUE_TRACKS_LOADED(), { queue_version => $VERSION, tracks => $self->{queue},
+		queue_position => $self->{at}, action_uuid => $load->{action_uuid} });
+	$self->_place;
+	main::app($self->{t}, main::MSG_QUEUE_STATE(), { queue_version => $VERSION, tracks => $self->{queue} });
+}
+
+sub _place {
+	my ($self, @position) = @_;
+	my ($current, $next) = @{ $self->{queue} }[ $self->{at}, $self->{at} + 1 ];
+	main::app($self->{t}, main::MSG_SET_STATE(), { playing_state => main::PLAYING_PAUSED(), current_track => $current, @position,
+		$next ? (next_track => $next) : (), queue_version => $VERSION });
+}
+
+sub _correctNext {
+	my ($self, $state) = @_;
+
+	my $queue = $self->{queue};
+	my ($at) = grep { ($queue->[$_]->{queue_item_id} || 0) == ($state->{current_queue_item_id} || 0) } 0 .. $#$queue;
+	my $next = defined $at && $queue->[ $at + 1 ] or return 0;
+	return 0 if $next->{queue_item_id} == $state->{next_queue_item_id};
+
+	main::app($self->{t}, main::MSG_SET_STATE(), { next_track => $next, queue_version => $VERSION });
+	return 1;
+}
+
+# proto3 leaves out item 0
+sub _track { return { $_[0] ? (queue_item_id => $_[0]) : (), track_id => $_[1] } }
