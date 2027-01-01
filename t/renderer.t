@@ -80,10 +80,6 @@ package Plugins::QobuzConnect::Plugin;
 sub credentials { return ('appid', undef) }
 sub activated   { }
 
-package Plugins::Qobuz::API;
-our $fileInfo;
-sub getCachedFileInfo { return $fileInfo }
-
 # ---- a fake LMS player: a playlist, an index and a play mode ----
 
 package FakePlayer;
@@ -901,13 +897,9 @@ subtest 'the apps learn of a fixed volume while they play on the player' => sub 
 subtest 'the app gets the quality of the stream being played' => sub {
 	my $t = setup();
 	my $player = $t->{player};
-	$player->{song} = FakeSong->new(FakeTrack->new($ALBUM_URLS[1], 2), {
-		mime => 'audio/flac', samplerate => 96, samplesize => 24,
+	$player->{song} = FakeSong->new(FakeTrack->new($ALBUM_URLS[1]), {
+		mime => 'audio/flac', samplerate => 96, samplesize => 24, channels => 2,
 	});
-	local $Plugins::Qobuz::API::fileInfo = {
-		format_id => 7, sampling_rate => 96, bit_depth => 24,
-		mime_type => 'audio/flac', channels => 2,
-	};
 	@{ $t->{sent} } = ();
 
 	later($t);
@@ -928,10 +920,6 @@ subtest 'MP3 quality does not require a bit depth' => sub {
 	$t->{player}->{song} = FakeSong->new(FakeTrack->new($ALBUM_URLS[1]), {
 		mime => 'audio/mpeg', samplerate => 44.1, channels => 2,
 	});
-	local $Plugins::Qobuz::API::fileInfo = {
-		format_id => 27, sampling_rate => 192, bit_depth => 24,
-		mime_type => 'audio/flac', channels => 2,
-	};
 	@{ $t->{sent} } = ();
 
 	later($t);
@@ -941,23 +929,18 @@ subtest 'MP3 quality does not require a bit depth' => sub {
 	}, 'MP3 is reported without inventing a bit depth');
 };
 
-subtest 'a fallback stream is reported instead of the cached maximum' => sub {
+subtest 'a fallback stream is reported from LMS song data' => sub {
 	my $t = setup();
 	$t->{player}->{song} = FakeSong->new(FakeTrack->new($ALBUM_URLS[1]), {
-		mime => 'audio/flac', samplerate => 44.1, samplesize => 16, channels => 2,
+		mime => 'audio/mpeg', samplerate => 44.1, fallbackMp3 => 1, channels => 2,
 	});
-	local $Plugins::Qobuz::API::fileInfo = {
-		format_id => 27, sampling_rate => 192, bit_depth => 24,
-		mime_type => 'audio/flac', channels => 2,
-	};
 	@{ $t->{sent} } = ();
 
 	later($t);
 	my ($quality) = fileQualities($t);
 	is_deeply($quality, {
-		sampling_rate => 44_100, bit_depth => 16, nb_channels => 2,
-		audio_quality => QUALITY_CD(),
-	}, 'the lower stream wins over stale file info');
+		sampling_rate => 44_100, nb_channels => 2, audio_quality => QUALITY_MP3(),
+	}, 'FLAC-to-MP3 fallback is reported as MP3');
 
 	# A retry of the same track can change quality without changing tracks.
 	$t->{player}->{song}{data} = {
@@ -966,41 +949,34 @@ subtest 'a fallback stream is reported instead of the cached maximum' => sub {
 	later($t);
 	my @quality = fileQualities($t);
 	is(scalar @quality, 2, 'a same-track quality change is reported');
-	is($quality[1]->{audio_quality}, QUALITY_HIRES_LEVEL3(), 'the new stream quality is sent');
+	is_deeply($quality[1], {
+		sampling_rate => 192_000, bit_depth => 24, nb_channels => 2,
+		audio_quality => QUALITY_HIRES_LEVEL3(),
+	}, 'the new stream quality is sent');
 };
 
 subtest 'file quality waits for stream metadata and ignores another song' => sub {
 	my $t = setup();
-	local $Plugins::Qobuz::API::fileInfo = {
-		format_id => 6, sampling_rate => 44.1, bit_depth => 16,
-		mime_type => 'audio/flac', channels => 2,
-	};
-
-	# Cache alone is not proof of what LMS is playing.
 	@{ $t->{sent} } = ();
 	later($t);
-	is_deeply([ fileQualities($t) ], [], 'cache alone does not produce a report');
+	is_deeply([ fileQualities($t) ], [], 'no song metadata produces no report');
 
-	# A song which has not opened its stream yet must not use the cache either.
+	# A song which has not opened its stream yet has no actual values to report.
 	$t->{player}->{song} = FakeSong->new(FakeTrack->new($ALBUM_URLS[1]), {});
 	@{ $t->{sent} } = ();
 	later($t);
-	is_deeply([ fileQualities($t) ], [], 'an unopened stream does not report the cache maximum');
+	is_deeply([ fileQualities($t) ], [], 'an unopened stream produces no report');
 
+	# Let metadata arrive after a playing state report. The next periodic
+	# report includes it; no separate quality-only timer is needed.
 	$t->{player}->{song}{data} = {
 		mime => 'audio/flac', samplerate => 44.1, samplesize => 16, channels => 2,
 	};
-	$t->{player}->{mode} = 'stop';
-	@{ $t->{sent} } = ();
-	later($t);
-	is_deeply([ fileQualities($t) ], [], 'a stopped player does not report quality');
-
-	# Once the actual stream metadata exists, the report is sent.
-	$t->{player}->{mode} = 'play';
 	@{ $t->{sent} } = ();
 	later($t);
 	my @quality = fileQualities($t);
-	is(scalar @quality, 1, 'late stream metadata is reported');
+	is(scalar @quality, 1, 'late stream metadata is included in the next periodic report');
+	is(scalar sentOfType($t, MSG_RNDR_STATE_UPDATED()), 1, 'the periodic state report is sent');
 	is($quality[0]->{audio_quality}, QUALITY_CD(), 'CD quality');
 
 	$t->{player}->{song} = FakeSong->new(FakeTrack->new($ALBUM_URLS[2]), {

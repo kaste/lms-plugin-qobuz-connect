@@ -1124,10 +1124,6 @@ sub _reportState {
 	my $loading  = $self->{loadedAt} && Time::HiRes::time() - $self->{loadedAt} < LOAD_GRACE;
 	my $ours     = !$detached && defined $status->{trackId} && $current && $status->{trackId} == $current->{track_id};
 
-	# This is independent of the periodic state report: file metadata can
-	# arrive after the track state, and a fallback can change its quality.
-	$self->_reportFileQuality($status) if $ours;
-
 	my $playing = $ours || $loading ? $status->{playing} : PLAYING_STOPPED;
 	$playing = PLAYING_PAUSED if $detached && $current;
 
@@ -1175,6 +1171,8 @@ sub _reportState {
 		current_queue_item_id => $currentId,
 		next_queue_item_id    => $self->{next} ? $self->{next}->{queue_item_id} : -1,
 	} });
+
+	$self->_reportFileQuality($status) if $ours;
 
 	$self->{reported} = { playing => $playing, current => $currentId, at => Time::HiRes::time() };
 }
@@ -1371,84 +1369,59 @@ sub _reportVolume {
 }
 
 # Report the quality of the stream LMS actually opened, not the configured
-# maximum. The Qobuz plugin stores fallback-aware values in the playing
-# song's plugin data. Cached file info is only a format hint when it describes
-# that same stream; it is never a substitute for the player's metadata.
+# maximum or the track's imported metadata. The Qobuz plugin records the
+# fallback-aware stream values in the playing song's plugin data.
 sub _reportFileQuality {
 	my ($self, $status) = @_;
 
 	return unless $self->{active};
 	my $trackId = $status->{trackId} or return;
 	my $client = $self->{client} or return;
-	my $song = $client->can('playingSong') ? $client->playingSong : undef;
+	my $song = $client->playingSong;
 	return unless $song;
 
 	# Do not use metadata left over from another track while LMS loads.
-	my $track = $song->can('currentTrack') ? $song->currentTrack : undef;
-	return unless $track && $track->can('url');
+	my $track = $song->currentTrack;
+	return unless $track;
 	my ($songTrackId) = ($track->url || '') =~ m{^qobuz://(\d+)};
 	return unless defined $songTrackId && $songTrackId == $trackId;
-	return unless $song->can('pluginData');
 
-	my $pluginData = $song->pluginData;
-	my $data = ref $pluginData eq 'HASH' ? $pluginData : {};
-	return unless $data->{mime} || $data->{samplerate} || $data->{samplesize};
-	return if ($status->{playing} // PLAYING_STOPPED) == PLAYING_STOPPED;
+	my $data = $song->pluginData || {};
+	return unless ref $data eq 'HASH';
+	my $mime = $data->{mime};
+	$mime = 'audio/mpeg' if $data->{fallbackMp3};
+	return unless $mime;
 
-	my $info = eval { Plugins::Qobuz::API->getCachedFileInfo($trackId) };
-	$info = {} unless ref $info eq 'HASH';
-
-	my $url = $status->{url} || '';
-	my ($urlFormat) = $url =~ m{\.(mp3|flac)(?:$|\?)};
-	my $mime = $data->{mime} || $info->{mime_type} || $urlFormat || '';
-
-	# Wait for actual values instead of inventing a rate, depth or channel
-	# count. MP3 does not necessarily have a bit depth; FLAC needs one below
-	# to distinguish its quality levels.
 	my $rate = $data->{samplerate};
 	my $bits = $data->{samplesize};
-	return unless $rate;
 
-	# Qobuz returns kHz, while LMS track metadata can contain Hz.
-	$rate *= 1000 if $rate < 1000;
-	$rate = int($rate);
+	# Qobuz reports kHz in this plugin data; the Connect message uses Hz.
+	if ($rate) {
+		$rate *= 1000 if $rate < 1000;
+		$rate = int($rate);
+	}
 	$bits = int($bits) if $bits;
 
-	my $infoRate = $info->{sampling_rate} || 0;
-	$infoRate *= 1000 if $infoRate && $infoRate < 1000;
-	my $infoMime = $info->{mime_type} || '';
-	my $sameMime = !$infoMime
-		|| ($mime =~ /mp3|mpeg/i && $infoMime =~ /mp3|mpeg/i)
-		|| ($mime =~ /flac|flc/i && $infoMime =~ /flac|flc/i);
-	my $matches = $info->{format_id} && $bits && $infoRate == $rate
-		&& ($info->{bit_depth} || 0) == $bits && $sameMime;
-	my $quality = $matches ? AUDIO_QUALITY_MAP->{ $info->{format_id} } : undef;
-
+	my $quality;
 	if ($mime =~ /mp3|mpeg/i) {
 		$quality = QUALITY_MP3;
 	}
-	elsif ($mime =~ /flac|flc/i && !$quality) {
-		return unless $bits;
+	elsif ($mime =~ /flac|flc/i) {
+		return unless $rate && $bits;
 		$quality = $rate > 96_000 ? QUALITY_HIRES_LEVEL3
 			: $bits > 16 || $rate >= 96_000 ? QUALITY_HIRES_LEVEL1
 			: QUALITY_CD;
 	}
-
 	return unless $quality;
 
+	# Track channel metadata can be imported maximum metadata. Only use a
+	# channel count supplied with the actual stream data.
 	my $channels = $data->{channels};
-	if (!$channels && $track->can('channels')) {
-		# The FLAC header scanner fills this on the matching track.
-		$channels = $track->channels;
-	}
-	if ($matches) {
-		$channels ||= $info->{nb_channels} || $info->{channels} || $info->{channel_count};
-	}
 
 	my $body = {
-		sampling_rate => $rate,
 		audio_quality => $quality,
 	};
+	$body->{sampling_rate} = $rate if $rate;
 	$body->{bit_depth} = $bits if $bits;
 	$body->{nb_channels} = int($channels) if $channels;
 
