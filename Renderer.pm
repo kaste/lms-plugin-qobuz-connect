@@ -50,6 +50,15 @@ use constant REPORT_EVERY => 5;
 use constant LOAD_GRACE => 3;
 use constant TRACKS_PER_REQUEST => 50;
 
+# Mapping between the Qobuz plugin audio quality settings and the
+# settings for Qobuz Connect.
+use constant AUDIO_QUALITY_MAP => {
+	5  => QUALITY_MP3,
+	6  => QUALITY_CD,
+	7  => QUALITY_HIRES_LEVEL1,
+	27 => QUALITY_HIRES_LEVEL3,
+};
+
 my $log = logger('plugin.qobuzconnect');
 my $prefs = preferences('plugin.qobuzconnect');
 my $serverPrefs = preferences('server');
@@ -506,7 +515,7 @@ sub _activate {
 	$self->_reportVolume;
 	$self->_report(MSG_RNDR_VOLUME_MUTED, { value => 0 });
 	$self->_report(MSG_RNDR_MAX_AUDIO_QUALITY_CHANGED, {
-		max_audio_quality => QUALITY_HIRES_LEVEL3,
+		max_audio_quality => _maxAudioQuality(),
 		network_type      => NETWORK_WIFI,
 	});
 
@@ -1463,7 +1472,7 @@ sub _deviceInfo {
 		type          => M->deviceType($prefs->client($client)->get('deviceType')),
 		capabilities  => {
 			min_audio_quality     => QUALITY_MP3,
-			max_audio_quality     => QUALITY_HIRES_LEVEL3,
+			max_audio_quality     => _maxAudioQuality(),
 			# with a fixed volume, the apps show no slider that does nothing
 			volume_remote_control => $serverPrefs->client($client)->get('digitalVolumeControl') // 1
 				? VOLUME_REMOTE_CONTROL_ALLOWED : VOLUME_REMOTE_CONTROL_NOT_ALLOWED,
@@ -1549,6 +1558,10 @@ sub _indexOf {
 sub _key {
 	my ($tracks) = @_;
 	return join ',', map { ($_->{queue_item_id} // 0) . ':' . $_->{track_id} } @$tracks;
+}
+
+sub _maxAudioQuality {
+	return AUDIO_QUALITY_MAP->{preferences('plugin.qobuz')->get('preferredFormat') // 27};
 }
 
 1;

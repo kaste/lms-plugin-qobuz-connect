@@ -71,6 +71,9 @@ use constant {
 	LOOP_REPEAT_ALL => 3,
 
 	QUALITY_MP3          => 1,
+	QUALITY_CD           => 2,
+	QUALITY_HIRES_LEVEL1 => 3,
+	QUALITY_HIRES_LEVEL2 => 4,
 	QUALITY_HIRES_LEVEL3 => 5,
 
 	DEVICE_SPEAKER => 1,
