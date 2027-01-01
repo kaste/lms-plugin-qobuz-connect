@@ -32,6 +32,7 @@ use constant {
 	MSG_RNDR_DEVICE_INFO_UPDATED      => 22,
 	MSG_RNDR_STATE_UPDATED            => 23,
 	MSG_RNDR_VOLUME_CHANGED           => 25,
+	MSG_RNDR_FILE_AUDIO_QUALITY_CHANGED => 26,
 	MSG_RNDR_MAX_AUDIO_QUALITY_CHANGED => 28,
 	MSG_RNDR_VOLUME_MUTED             => 29,
 	MSG_SET_STATE                     => 41,
@@ -97,6 +98,7 @@ my %MESSAGE_FIELDS = (
 	22 => ['rndr_srvr_device_info_updated', 'RndrSrvrDeviceInfoUpdated'],
 	23 => ['rndr_srvr_state_updated', 'RndrSrvrStateUpdated'],
 	25 => ['rndr_srvr_volume_changed', 'RndrSrvrVolumeChanged'],
+	26 => ['rndr_srvr_file_audio_quality_changed', 'RndrSrvrFileAudioQualityChanged'],
 	28 => ['rndr_srvr_max_audio_quality_changed', 'RndrSrvrMaxAudioQualityChanged'],
 	29 => ['rndr_srvr_volume_muted', 'RndrSrvrVolumeMuted'],
 	41 => ['srvr_rndr_set_state', 'SrvrRndrSetState'],
@@ -245,6 +247,12 @@ my $codec = Plugins::QobuzConnect::Protobuf->new({
 	},
 	RndrSrvrVolumeChanged => { 1 => ['volume', 'uint32'] },
 	RndrSrvrVolumeMuted   => { 1 => ['value', 'bool'] },
+	RndrSrvrFileAudioQualityChanged => {
+		1 => ['sampling_rate', 'uint32'],
+		2 => ['bit_depth', 'uint32'],
+		3 => ['nb_channels', 'uint32'],
+		4 => ['audio_quality', 'enum'],
+	},
 	RndrSrvrMaxAudioQualityChanged => { 1 => ['max_audio_quality', 'enum'], 2 => ['network_type', 'enum'] },
 });
 
