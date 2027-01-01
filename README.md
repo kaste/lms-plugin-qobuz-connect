@@ -50,6 +50,29 @@ written after the [qobuz-connect](https://github.com/ciaens/qobuz-connect)
 crate (MIT). It relies on internals of the Qobuz plugin and checks for
 them at startup.
 
+### Qobuz Connect implementation details
+
+Qobuz Connect has two different flavours: a stateless and a stateful version.
+
+The stateless version is mostly used by AV receivers, powered speakers, etc.
+The player advertises itself over the network using mDNS. The Qobuz app on
+a phone or tablet detects this and can connect to the player. The app passes a
+temporary authentication token to the player.
+
+In the stateful version the player has its own authentication. This is used
+when both a phone and a tablet are logged in on the same account. Both players
+register itself to the Qobuz cloud. Once registered it is possible to start
+playing on another player that is also registered. All devices logged in with
+the same account stay in sync using the Qobuz Connect method.
+
+This plugin uses the second (stateful) version, because the Qobuz plugin
+running on the LMS server already has its own authentication.
+Because the Qobuz cloud is used to synchonise playback, it also means that:
+1. It is possible to start/stop playback on a Squeezebox at home even when not
+   connected to your home network.
+2. A guest on your home network cannot use Qobuz Connect to quickly connect to
+   a player, as players are bound to a specific Qobuz user account.
+
 ## Tests
 
 `perl t/renderer.t` runs the renderer against a fake LMS player.
