@@ -1369,8 +1369,7 @@ sub _reportVolume {
 }
 
 # Report the quality of the stream LMS actually opened, not the configured
-# maximum or the track's imported metadata. The Qobuz plugin records the
-# fallback-aware stream values in the playing song's plugin data.
+# maximum.
 sub _reportFileQuality {
 	my ($self, $status) = @_;
 
@@ -1386,21 +1385,10 @@ sub _reportFileQuality {
 	my ($songTrackId) = ($track->url || '') =~ m{^qobuz://(\d+)};
 	return unless defined $songTrackId && $songTrackId == $trackId;
 
-	my $data = $song->pluginData || {};
-	return unless ref $data eq 'HASH';
-	my $mime = $data->{mime};
-	$mime = 'audio/mpeg' if $data->{fallbackMp3};
-	return unless $mime;
-
-	my $rate = $data->{samplerate};
-	my $bits = $data->{samplesize};
-
-	# Qobuz reports kHz in this plugin data; the Connect message uses Hz.
-	if ($rate) {
-		$rate *= 1000 if $rate < 1000;
-		$rate = int($rate);
-	}
-	$bits = int($bits) if $bits;
+	my $mime = $track->content_type;
+	my $rate = $track->samplerate // undef; # in Hz, e.g. 44100
+	my $bits = $track->samplesize // undef; # in bits, e.g. 16 or 24
+	my $channels = $track->channels // undef; # e.g. 2
 
 	my $quality;
 	if ($mime =~ /mp3|mpeg/i) {
@@ -1414,15 +1402,11 @@ sub _reportFileQuality {
 	}
 	return unless $quality;
 
-	# Track channel metadata can be imported maximum metadata. Only use a
-	# channel count supplied with the actual stream data.
-	my $channels = $data->{channels};
-
 	my $body = {
 		audio_quality => $quality,
 	};
-	$body->{sampling_rate} = $rate if $rate;
-	$body->{bit_depth} = $bits if $bits;
+	$body->{sampling_rate} = int($rate) if $rate;
+	$body->{bit_depth} = int($bits) if $bits;
 	$body->{nb_channels} = int($channels) if $channels;
 
 	# Include the track: the app may need the same quality repeated for a new

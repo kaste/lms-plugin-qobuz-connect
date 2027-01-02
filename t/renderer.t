@@ -149,14 +149,19 @@ sub url { $_[0]->{playlist}->[ $_[0]->{index} ] }
 sub playingSong { $_[0]->{song} }
 
 package FakeTrack;
-sub new { bless { url => $_[1], channels => $_[2] }, $_[0] }
+sub new {
+	my ($class, $url, %attributes) = @_;
+	return bless { url => $url, %attributes }, $class;
+}
 sub url { $_[0]->{url} }
+sub content_type { $_[0]->{content_type} }
+sub samplerate { $_[0]->{samplerate} }
+sub samplesize { $_[0]->{samplesize} }
 sub channels { $_[0]->{channels} }
 
 package FakeSong;
-sub new { bless { track => $_[1], data => $_[2] }, $_[0] }
+sub new { bless { track => $_[1] }, $_[0] }
 sub currentTrack { $_[0]->{track} }
-sub pluginData { $_[0]->{data} }
 
 package Slim::Player::Source;
 sub playingSongIndex { $_[0]->{index} }
@@ -897,9 +902,8 @@ subtest 'the apps learn of a fixed volume while they play on the player' => sub 
 subtest 'the app gets the quality of the stream being played' => sub {
 	my $t = setup();
 	my $player = $t->{player};
-	$player->{song} = FakeSong->new(FakeTrack->new($ALBUM_URLS[1]), {
-		mime => 'audio/flac', samplerate => 96, samplesize => 24, channels => 2,
-	});
+	$player->{song} = FakeSong->new(FakeTrack->new($ALBUM_URLS[1],
+		content_type => 'flc', samplerate => 96_000, samplesize => 24, channels => 2));
 	@{ $t->{sent} } = ();
 
 	later($t);
@@ -917,9 +921,8 @@ subtest 'the app gets the quality of the stream being played' => sub {
 
 subtest 'MP3 quality does not require a bit depth' => sub {
 	my $t = setup();
-	$t->{player}->{song} = FakeSong->new(FakeTrack->new($ALBUM_URLS[1]), {
-		mime => 'audio/mpeg', samplerate => 44.1, channels => 2,
-	});
+	$t->{player}->{song} = FakeSong->new(FakeTrack->new($ALBUM_URLS[1],
+		content_type => 'mp3', samplerate => 44_100, channels => 2));
 	@{ $t->{sent} } = ();
 
 	later($t);
@@ -929,11 +932,11 @@ subtest 'MP3 quality does not require a bit depth' => sub {
 	}, 'MP3 is reported without inventing a bit depth');
 };
 
-subtest 'a fallback stream is reported from LMS song data' => sub {
+subtest 'a fallback stream is reported from LMS track data' => sub {
 	my $t = setup();
-	$t->{player}->{song} = FakeSong->new(FakeTrack->new($ALBUM_URLS[1]), {
-		mime => 'audio/mpeg', samplerate => 44.1, fallbackMp3 => 1, channels => 2,
-	});
+	my $track = FakeTrack->new($ALBUM_URLS[1],
+		content_type => 'mp3', samplerate => 44_100, channels => 2);
+	$t->{player}->{song} = FakeSong->new($track);
 	@{ $t->{sent} } = ();
 
 	later($t);
@@ -943,9 +946,10 @@ subtest 'a fallback stream is reported from LMS song data' => sub {
 	}, 'FLAC-to-MP3 fallback is reported as MP3');
 
 	# A retry of the same track can change quality without changing tracks.
-	$t->{player}->{song}{data} = {
-		mime => 'audio/flac', samplerate => 192, samplesize => 24, channels => 2,
-	};
+	$track->{content_type} = 'flc';
+	$track->{samplerate} = 192_000;
+	$track->{samplesize} = 24;
+	$track->{channels} = 2;
 	later($t);
 	my @quality = fileQualities($t);
 	is(scalar @quality, 2, 'a same-track quality change is reported');
@@ -962,16 +966,17 @@ subtest 'file quality waits for stream metadata and ignores another song' => sub
 	is_deeply([ fileQualities($t) ], [], 'no song metadata produces no report');
 
 	# A song which has not opened its stream yet has no actual values to report.
-	$t->{player}->{song} = FakeSong->new(FakeTrack->new($ALBUM_URLS[1]), {});
+	my $track = FakeTrack->new($ALBUM_URLS[1], content_type => 'flc');
+	$t->{player}->{song} = FakeSong->new($track);
 	@{ $t->{sent} } = ();
 	later($t);
 	is_deeply([ fileQualities($t) ], [], 'an unopened stream produces no report');
 
 	# Let metadata arrive after a playing state report. The next periodic
 	# report includes it; no separate quality-only timer is needed.
-	$t->{player}->{song}{data} = {
-		mime => 'audio/flac', samplerate => 44.1, samplesize => 16, channels => 2,
-	};
+	$track->{samplerate} = 44_100;
+	$track->{samplesize} = 16;
+	$track->{channels} = 2;
 	@{ $t->{sent} } = ();
 	later($t);
 	my @quality = fileQualities($t);
@@ -979,9 +984,8 @@ subtest 'file quality waits for stream metadata and ignores another song' => sub
 	is(scalar sentOfType($t, MSG_RNDR_STATE_UPDATED()), 1, 'the periodic state report is sent');
 	is($quality[0]->{audio_quality}, QUALITY_CD(), 'CD quality');
 
-	$t->{player}->{song} = FakeSong->new(FakeTrack->new($ALBUM_URLS[2]), {
-		mime => 'audio/flac', samplerate => 96, samplesize => 24, channels => 2,
-	});
+	$t->{player}->{song} = FakeSong->new(FakeTrack->new($ALBUM_URLS[2],
+		content_type => 'flc', samplerate => 96_000, samplesize => 24, channels => 2));
 	@{ $t->{sent} } = ();
 	later($t);
 	is_deeply([ fileQualities($t) ], [], 'metadata for another track is ignored');
