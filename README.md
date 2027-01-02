@@ -3,9 +3,10 @@
 Makes LMS players Qobuz Connect devices: the Qobuz apps on phones, tablets
 and desktops list them next to their other devices, and play on them.
 
-- Needs the official Qobuz plugin, signed in. Every player shows up in the
-  apps of every account signed in there, so everyone in the household
-  picks their own speakers.
+- You can see and control your players even away from home, as long as
+  the account you use in the app is signed in to the official Qobuz
+  plugin in LMS. Guests on your Wi-Fi won't see the players unless
+  their account is signed in there too.
 - Whoever picks a player plays with their own account: the plugin switches
   the player to that account in the Qobuz plugin, so streams, history and
   recommendations are theirs.
@@ -27,7 +28,8 @@ and desktops list them next to their other devices, and play on them.
 
 ## Install
 
-You need the Qobuz plugin, signed in to at least one account.
+In the Qobuz plugin's settings in LMS, sign in to each account you want
+to use. Make sure your Qobuz app uses one of those accounts.
 
 1. In LMS, open *Settings > Manage Plugins*.
 2. At the bottom, under *Additional Repositories*, add
@@ -43,6 +45,11 @@ You need the Qobuz plugin, signed in to at least one account.
 LMS offers updates from the same repository.
 
 ## How it works
+
+Some Qobuz Connect receivers advertise themselves on the local network
+using mDNS. When you pick one, the app gives it temporary credentials.
+This plugin instead registers each enabled player with the Qobuz cloud
+for each account signed in to the Qobuz plugin.
 
 The Qobuz plugin does the streaming. This plugin only speaks the Qobuz
 Connect protocol: protobuf messages over a WebSocket to the Qobuz cloud,
