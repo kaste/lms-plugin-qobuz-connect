@@ -50,6 +50,15 @@ use constant REPORT_EVERY => 5;
 use constant LOAD_GRACE => 3;
 use constant TRACKS_PER_REQUEST => 50;
 
+# Mapping between the Qobuz plugin audio quality settings and the
+# settings for Qobuz Connect.
+use constant AUDIO_QUALITY_MAP => {
+	5  => QUALITY_MP3,
+	6  => QUALITY_CD,
+	7  => QUALITY_HIRES_LEVEL1,
+	27 => QUALITY_HIRES_LEVEL3,
+};
+
 my $log = logger('plugin.qobuzconnect');
 my $prefs = preferences('plugin.qobuzconnect');
 my $serverPrefs = preferences('server');
@@ -506,7 +515,7 @@ sub _activate {
 	$self->_reportVolume;
 	$self->_report(MSG_RNDR_VOLUME_MUTED, { value => 0 });
 	$self->_report(MSG_RNDR_MAX_AUDIO_QUALITY_CHANGED, {
-		max_audio_quality => QUALITY_HIRES_LEVEL3,
+		max_audio_quality => _maxAudioQuality(),
 		network_type      => NETWORK_WIFI,
 	});
 
@@ -749,6 +758,7 @@ sub _resetPlayback {
 	$self->{next}     = undef;
 	$self->{startAt}  = undef;
 	$self->{reported} = undef;
+	$self->{reportedFileQuality} = undef;
 	$self->{loadedAt} = undef;
 
 	# LMS plays something else, see _checkPlaylist
@@ -1162,6 +1172,8 @@ sub _reportState {
 		next_queue_item_id    => $self->{next} ? $self->{next}->{queue_item_id} : -1,
 	} });
 
+	$self->_reportFileQuality($status) if $ours;
+
 	$self->{reported} = { playing => $playing, current => $currentId, at => Time::HiRes::time() };
 }
 
@@ -1356,6 +1368,57 @@ sub _reportVolume {
 	$self->_report(MSG_RNDR_VOLUME_CHANGED, { volume => $volume });
 }
 
+# Report the quality of the stream LMS actually opened, not the configured
+# maximum.
+sub _reportFileQuality {
+	my ($self, $status) = @_;
+
+	return unless $self->{active};
+	my $trackId = $status->{trackId} or return;
+	my $client = $self->{client} or return;
+	my $song = $client->playingSong;
+	return unless $song;
+
+	# Do not use metadata left over from another track while LMS loads.
+	my $track = $song->currentTrack;
+	return unless $track;
+	my ($songTrackId) = ($track->url || '') =~ m{^qobuz://(\d+)};
+	return unless defined $songTrackId && $songTrackId == $trackId;
+
+	my $mime = $track->content_type;
+	my $rate = $track->samplerate // undef; # in Hz, e.g. 44100
+	my $bits = $track->samplesize // undef; # in bits, e.g. 16 or 24
+	my $channels = $track->channels // undef; # e.g. 2
+
+	my $quality;
+	if ($mime =~ /mp3|mpeg/i) {
+		$quality = QUALITY_MP3;
+	}
+	elsif ($mime =~ /flac|flc/i) {
+		return unless $rate && $bits;
+		$quality = $rate > 96_000 ? QUALITY_HIRES_LEVEL3
+			: $bits > 16 || $rate >= 96_000 ? QUALITY_HIRES_LEVEL1
+			: QUALITY_CD;
+	}
+	return unless $quality;
+
+	my $body = {
+		audio_quality => $quality,
+	};
+	$body->{sampling_rate} = int($rate) if $rate;
+	$body->{bit_depth} = int($bits) if $bits;
+	$body->{nb_channels} = int($channels) if $channels;
+
+	# Include the track: the app may need the same quality repeated for a new
+	# file. A changed fallback stream also produces a new signature.
+	my $signature = join ':', $trackId,
+		map { $body->{$_} // 0 } qw(sampling_rate bit_depth nb_channels audio_quality);
+	return if ($self->{reportedFileQuality} || '') eq $signature;
+
+	$self->_report(MSG_RNDR_FILE_AUDIO_QUALITY_CHANGED, $body);
+	$self->{reportedFileQuality} = $signature;
+}
+
 sub _status {
 	my ($self) = @_;
 
@@ -1372,6 +1435,7 @@ sub _status {
 		time     => Slim::Player::Source::songTime($client) || 0,
 		duration => $client->controller->playingSongDuration || 0,
 		trackId  => $trackId,
+		url      => $url,
 		index    => $index,
 		count    => Slim::Player::Playlist::count($client),
 		volume   => abs(int($volume)),
@@ -1463,7 +1527,7 @@ sub _deviceInfo {
 		type          => M->deviceType($prefs->client($client)->get('deviceType')),
 		capabilities  => {
 			min_audio_quality     => QUALITY_MP3,
-			max_audio_quality     => QUALITY_HIRES_LEVEL3,
+			max_audio_quality     => _maxAudioQuality(),
 			# with a fixed volume, the apps show no slider that does nothing
 			volume_remote_control => $serverPrefs->client($client)->get('digitalVolumeControl') // 1
 				? VOLUME_REMOTE_CONTROL_ALLOWED : VOLUME_REMOTE_CONTROL_NOT_ALLOWED,
@@ -1549,6 +1613,10 @@ sub _indexOf {
 sub _key {
 	my ($tracks) = @_;
 	return join ',', map { ($_->{queue_item_id} // 0) . ':' . $_->{track_id} } @$tracks;
+}
+
+sub _maxAudioQuality {
+	return AUDIO_QUALITY_MAP->{preferences('plugin.qobuz')->get('preferredFormat') // 27};
 }
 
 1;

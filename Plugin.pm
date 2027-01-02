@@ -76,6 +76,12 @@ sub postinitPlugin {
 		}
 	}, 'accounts');
 
+	preferences('plugin.qobuz')->setChange(sub {
+		for my $client (Slim::Player::Client::clients()) {
+			$_->reportDeviceInfo for values %{ $renderers{ $client->id } || {} };
+		}
+	}, 'preferredFormat');
+
 	sync($_) for Slim::Player::Client::clients();
 }
 

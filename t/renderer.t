@@ -146,6 +146,22 @@ sub loadInLms {
 }
 
 sub url { $_[0]->{playlist}->[ $_[0]->{index} ] }
+sub playingSong { $_[0]->{song} }
+
+package FakeTrack;
+sub new {
+	my ($class, $url, %attributes) = @_;
+	return bless { url => $url, %attributes }, $class;
+}
+sub url { $_[0]->{url} }
+sub content_type { $_[0]->{content_type} }
+sub samplerate { $_[0]->{samplerate} }
+sub samplesize { $_[0]->{samplesize} }
+sub channels { $_[0]->{channels} }
+
+package FakeSong;
+sub new { bless { track => $_[1] }, $_[0] }
+sub currentTrack { $_[0]->{track} }
 
 package Slim::Player::Source;
 sub playingSongIndex { $_[0]->{index} }
@@ -244,6 +260,12 @@ sub reported {
 sub sentOfType {
 	my ($t, $type) = @_;
 	return grep { $_->{message_type} == $type } @{ $t->{sent} };
+}
+
+sub fileQualities {
+	my ($t) = @_;
+	return map { $_->{rndr_srvr_file_audio_quality_changed} }
+		sentOfType($t, MSG_RNDR_FILE_AUDIO_QUALITY_CHANGED());
 }
 
 # The player stepped back: told the apps where the queue stopped, then made
@@ -875,6 +897,113 @@ subtest 'the apps learn of a fixed volume while they play on the player' => sub 
 	is($update->{device_info}->{capabilities}->{volume_remote_control}, 1, 'the volume can no longer be changed');
 	is($t->{renderer}->status, 'active', 'the app still plays on it');
 	is_deeply($t->{player}->{commands}, [], 'nothing changes in LMS');
+};
+
+subtest 'the app gets the quality of the stream being played' => sub {
+	my $t = setup();
+	my $player = $t->{player};
+	$player->{song} = FakeSong->new(FakeTrack->new($ALBUM_URLS[1],
+		content_type => 'flc', samplerate => 96_000, samplesize => 24, channels => 2));
+	@{ $t->{sent} } = ();
+
+	later($t);
+	my @quality = fileQualities($t);
+	is(scalar @quality, 1, 'one file-quality report');
+	is_deeply($quality[0], {
+		sampling_rate => 96_000, bit_depth => 24, nb_channels => 2,
+		audio_quality => QUALITY_HIRES_LEVEL1(),
+	}, 'the actual Hi-Res stream, in protocol units');
+
+	later($t);
+	my @again = fileQualities($t);
+	is(scalar @again, 1, 'the same stream is not reported every second');
+};
+
+subtest 'MP3 quality does not require a bit depth' => sub {
+	my $t = setup();
+	$t->{player}->{song} = FakeSong->new(FakeTrack->new($ALBUM_URLS[1],
+		content_type => 'mp3', samplerate => 44_100, channels => 2));
+	@{ $t->{sent} } = ();
+
+	later($t);
+	my ($quality) = fileQualities($t);
+	is_deeply($quality, {
+		sampling_rate => 44_100, nb_channels => 2, audio_quality => QUALITY_MP3(),
+	}, 'MP3 is reported without inventing a bit depth');
+};
+
+subtest 'a fallback stream is reported from LMS track data' => sub {
+	my $t = setup();
+	my $track = FakeTrack->new($ALBUM_URLS[1],
+		content_type => 'mp3', samplerate => 44_100, channels => 2);
+	$t->{player}->{song} = FakeSong->new($track);
+	@{ $t->{sent} } = ();
+
+	later($t);
+	my ($quality) = fileQualities($t);
+	is_deeply($quality, {
+		sampling_rate => 44_100, nb_channels => 2, audio_quality => QUALITY_MP3(),
+	}, 'FLAC-to-MP3 fallback is reported as MP3');
+
+	# A retry of the same track can change quality without changing tracks.
+	$track->{content_type} = 'flc';
+	$track->{samplerate} = 192_000;
+	$track->{samplesize} = 24;
+	$track->{channels} = 2;
+	later($t);
+	my @quality = fileQualities($t);
+	is(scalar @quality, 2, 'a same-track quality change is reported');
+	is_deeply($quality[1], {
+		sampling_rate => 192_000, bit_depth => 24, nb_channels => 2,
+		audio_quality => QUALITY_HIRES_LEVEL3(),
+	}, 'the new stream quality is sent');
+};
+
+subtest 'file quality waits for stream metadata and ignores another song' => sub {
+	my $t = setup();
+	@{ $t->{sent} } = ();
+	later($t);
+	is_deeply([ fileQualities($t) ], [], 'no song metadata produces no report');
+
+	# A song which has not opened its stream yet has no actual values to report.
+	my $track = FakeTrack->new($ALBUM_URLS[1], content_type => 'flc');
+	$t->{player}->{song} = FakeSong->new($track);
+	@{ $t->{sent} } = ();
+	later($t);
+	is_deeply([ fileQualities($t) ], [], 'an unopened stream produces no report');
+
+	# Let metadata arrive after a playing state report. The next periodic
+	# report includes it; no separate quality-only timer is needed.
+	$track->{samplerate} = 44_100;
+	$track->{samplesize} = 16;
+	$track->{channels} = 2;
+	@{ $t->{sent} } = ();
+	later($t);
+	my @quality = fileQualities($t);
+	is(scalar @quality, 1, 'late stream metadata is included in the next periodic report');
+	is(scalar sentOfType($t, MSG_RNDR_STATE_UPDATED()), 1, 'the periodic state report is sent');
+	is($quality[0]->{audio_quality}, QUALITY_CD(), 'CD quality');
+
+	$t->{player}->{song} = FakeSong->new(FakeTrack->new($ALBUM_URLS[2],
+		content_type => 'flc', samplerate => 96_000, samplesize => 24, channels => 2));
+	@{ $t->{sent} } = ();
+	later($t);
+	is_deeply([ fileQualities($t) ], [], 'metadata for another track is ignored');
+};
+
+subtest 'file quality has the Connect protobuf shape' => sub {
+	my $body = {
+		sampling_rate => 96_000, bit_depth => 24, nb_channels => 2,
+		audio_quality => QUALITY_HIRES_LEVEL1(),
+	};
+	my $message = Plugins::QobuzConnect::Messages->message(
+		MSG_RNDR_FILE_AUDIO_QUALITY_CHANGED(), $body);
+	my $frame = Plugins::QobuzConnect::Messages->payload(1, 1, $message);
+	my $bytes = Plugins::QobuzConnect::Messages->encodeFrames($frame);
+	my @frames = Plugins::QobuzConnect::Messages->decodeFrames($bytes);
+	my @messages = Plugins::QobuzConnect::Messages->messages($frames[0][1]);
+	is_deeply($messages[0]->{rndr_srvr_file_audio_quality_changed}, $body,
+		'the type 26 body survives encoding and decoding');
 };
 
 # ---- the connection ----
