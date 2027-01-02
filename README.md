@@ -3,9 +3,10 @@
 Makes LMS players Qobuz Connect devices: the Qobuz apps on phones, tablets
 and desktops list them next to their other devices, and play on them.
 
-- Needs the official Qobuz plugin, signed in. Every player shows up in the
-  apps of every account signed in there, so everyone in the household
-  picks their own speakers.
+- You can see and control your players even away from home, as long as
+  the account you use in the app is signed in to the official Qobuz
+  plugin in LMS. Guests on your Wi-Fi won't see the players unless
+  their account is signed in there too.
 - Whoever picks a player plays with their own account: the plugin switches
   the player to that account in the Qobuz plugin, so streams, history and
   recommendations are theirs.
@@ -27,7 +28,8 @@ and desktops list them next to their other devices, and play on them.
 
 ## Install
 
-You need the Qobuz plugin, signed in to at least one account.
+In the Qobuz plugin's settings in LMS, sign in to each account you want
+to use. Make sure your Qobuz app uses one of those accounts.
 
 1. In LMS, open *Settings > Manage Plugins*.
 2. At the bottom, under *Additional Repositories*, add
@@ -52,26 +54,30 @@ them at startup.
 
 ### Qobuz Connect implementation details
 
-Qobuz Connect has two different flavours: a stateless and a stateful version.
+With Qobuz Connect, either the app or the player can supply the credentials.
 
-The stateless version is mostly used by AV receivers, powered speakers, etc.
+Some AV receivers and powered speakers work without a stored login.
 The player advertises itself over the network using mDNS. The Qobuz app on
 a phone or tablet detects this and can connect to the player. The app passes a
 temporary authentication token to the player.
 
-In the stateful version the player has its own authentication. This is used
-when both a phone and a tablet are logged in on the same account. Both players
-register itself to the Qobuz cloud. Once registered it is possible to start
+In the second approach the player has its own authentication. This is used
+when both a phone and a tablet are logged in on the same account. Both devices
+register with the Qobuz cloud. Once registered it is possible to start
 playing on another player that is also registered. All devices logged in with
 the same account stay in sync using the Qobuz Connect method.
 
-This plugin uses the second (stateful) version, because the Qobuz plugin
+This plugin uses the second approach because the Qobuz plugin
 running on the LMS server already has its own authentication.
-Because the Qobuz cloud is used to synchonise playback, it also means that:
+Because the Qobuz cloud synchronises playback, this also means that:
+
 1. It is possible to start/stop playback on a Squeezebox at home even when not
    connected to your home network.
-2. A guest on your home network cannot use Qobuz Connect to quickly connect to
-   a player, as players are bound to a specific Qobuz user account.
+2. A guest on your home network cannot use Qobuz Connect to pick a player
+   unless their account is also signed in to the Qobuz plugin.
+
+It looks like we could get this to work with an app ID for the parent Qobuz
+plugin that would be eligible to hand out guest credentials.
 
 ## Tests
 
